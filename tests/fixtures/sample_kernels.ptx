@@ -1,0 +1,94 @@
+// Sample PTX test fixture covering memory-bound, Tensor Core, and spill/SFU kernels
+.version 8.4
+.target sm_89
+.address_size 64
+
+.visible .entry saxpy_f32(
+    .param .u64 param_x,
+    .param .u64 param_y,
+    .param .f32 param_a,
+    .param .u32 param_n
+)
+.maxntid 256, 1, 1
+{
+    .reg .pred %p<2>;
+    .reg .f32 %f<5>;
+    .reg .b32 %r<5>;
+    .reg .b64 %rd<7>;
+
+    .loc 1 10 5
+    ld.param.u64 %rd1, [param_x];
+    ld.param.u64 %rd2, [param_y];
+    ld.param.f32 %f1, [param_a];
+    ld.param.u32 %r1, [param_n];
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.s32 %r2, %r2, %r3, %r4;
+    setp.ge.u32 %p1, %r2, %r1;
+    @%p1 bra $L_SAXPY_EXIT;
+    mul.wide.u32 %rd3, %r2, 4;
+    add.s64 %rd4, %rd1, %rd3;
+    add.s64 %rd5, %rd2, %rd3;
+    .loc 1 14 5
+    ld.global.nc.f32 %f2, [%rd4];
+    ld.global.f32 %f3, [%rd5];
+    fma.rn.f32 %f4, %f1, %f2, %f3;
+    st.global.f32 [%rd5], %f4;
+$L_SAXPY_EXIT:
+    ret;
+}
+
+.visible .entry gemm_mma_f16(
+    .param .u64 param_A,
+    .param .u64 param_B,
+    .param .u64 param_C,
+    .param .u32 param_K
+)
+.maxntid 128, 1, 1
+{
+    .shared .align 16 .b8 smem_tile[8192];
+    .reg .pred %p<2>;
+    .reg .f32 %f<5>;
+    .reg .b32 %r<12>;
+    .reg .b64 %rd<5>;
+
+    ld.param.u64 %rd1, [param_A];
+    ld.param.u64 %rd2, [param_B];
+    ld.param.u64 %rd3, [param_C];
+    ld.param.u32 %r1, [param_K];
+    mov.u32 %r2, 0;
+$L_K_LOOP:
+    cp.async.cg.shared.global [%r3], [%rd1], 16;
+    cp.async.commit_group;
+    cp.async.wait_group 0;
+    bar.sync 0;
+    ldmatrix.sync.aligned.x4.m8n8.shared.b16 {%r4, %r5, %r6, %r7}, [%r3];
+    ldmatrix.sync.aligned.x2.m8n8.shared.b16 {%r8, %r9}, [%r10];
+    mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%f0, %f1, %f2, %f3}, {%r4, %r5, %r6, %r7}, {%r8, %r9}, {%f0, %f1, %f2, %f3};
+    add.u32 %r2, %r2, 16;
+    setp.lt.u32 %p1, %r2, %r1;
+    @%p1 bra $L_K_LOOP;
+    st.global.v4.f32 [%rd3], {%f0, %f1, %f2, %f3};
+    ret;
+}
+
+.visible .entry softmax_spill_demo(.param .u64 param_buf)
+{
+    .local .align 4 .b8 __local_depot0[16];
+    .reg .f32 %f<6>;
+    .reg .b32 %r<3>;
+    .reg .b64 %rd<3>;
+
+    ld.param.u64 %rd1, [param_buf];
+    ld.global.f32 %f1, [%rd1];
+    st.local.f32 [%rd2], %f1;
+    ex2.approx.f32 %f2, %f1;
+    shfl.sync.bfly.b32 %f3, %f2, 16, 31, 0xffffffff;
+    add.f32 %f4, %f2, %f3;
+    rcp.approx.f32 %f5, %f4;
+    ld.local.f32 %f1, [%rd2];
+    mul.f32 %f2, %f1, %f5;
+    st.global.f32 [%rd1], %f2;
+    ret;
+}
