@@ -520,10 +520,18 @@ static void classify_instruction(const std::string& raw_stmt, KernelStats& stats
     bool is_fp8 = has_mod(parts, "e4m3") || has_mod(parts, "e5m2");
     bool is_fp8x2 = has_mod(parts, "e4m3x2") || has_mod(parts, "e5m2x2");
 
-    if (is_f64 || is_f32 || is_f32x2 || is_f16 || is_f16x2 || is_fp8 || is_fp8x2) {
+    const bool is_sfu_op =
+        (base == "sin" || base == "cos" || base == "ex2" || base == "lg2" ||
+         base == "rcp" || base == "rsqrt" || base == "sqrt" || base == "tanh");
+    const bool is_fp_alu_op =
+        (base == "add" || base == "sub" || base == "mul" || base == "fma" ||
+         base == "mad" || base == "div" || base == "abs" || base == "neg" ||
+         base == "min" || base == "max" || base == "copysign");
+
+    if ((is_f64 || is_f32 || is_f32x2 || is_f16 || is_f16x2 || is_fp8 || is_fp8x2) &&
+        (is_sfu_op || is_fp_alu_op)) {
         uint64_t lanes = (is_f32x2 || is_f16x2 || is_fp8x2) ? 2ULL : 1ULL;
-        if (base == "sin" || base == "cos" || base == "ex2" || base == "lg2" ||
-            base == "rcp" || base == "rsqrt" || base == "sqrt" || base == "tanh") {
+        if (is_sfu_op) {
             stats.sfu_ops += lanes;
             return;
         }
@@ -800,6 +808,7 @@ static std::string trunc_pad(const std::string& s, size_t w) {
     return s.substr(0, w - 3) + "...";
 }
 
+#ifndef PTX_PROFILER_NO_MAIN
 static void print_table(const PtxFileMeta& meta, const std::vector<KernelStats>& list, bool detailed) {
     std::cout << "PTX Target: " << meta.target
               << " | ISA: " << meta.ptx_version
@@ -968,7 +977,6 @@ static void print_usage(const char* prog) {
               << "  --pause              Wait for Enter before exiting (useful if double-clicked on Windows)\n";
 }
 
-#ifndef PTX_PROFILER_NO_MAIN
 int main(int argc, char* argv[]) {
     if (argc < 2) {
         print_usage(argv[0]);
