@@ -1,0 +1,92 @@
+name: Test, Build, and Release
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-test:
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_name: ptx_profiler-linux-x64
+            test_cmd: g++ -O2 -std=c++17 -Wall -Wextra tests/unit_tests.cpp -o run_tests && ./run_tests
+            build_cmd: g++ -O3 -std=c++17 -Wall -Wextra -static-libgcc -static-libstdc++ ptx_profiler.cpp -o ptx_profiler-linux-x64
+
+          - os: macos-latest
+            artifact_name: ptx_profiler-macos-universal
+            test_cmd: clang++ -O2 -std=c++17 -Wall -Wextra tests/unit_tests.cpp -o run_tests && ./run_tests
+            build_cmd: clang++ -O3 -std=c++17 -Wall -Wextra -arch arm64 -arch x86_64 ptx_profiler.cpp -o ptx_profiler-macos-universal
+
+          - os: windows-latest
+            artifact_name: ptx_profiler-windows-x64.exe
+            test_cmd: cl /nologo /O2 /W4 /EHsc /std:c++17 tests/unit_tests.cpp /Fe:run_tests.exe && ./run_tests.exe
+            build_cmd: cl /nologo /O2 /W4 /EHsc /std:c++17 /MT ptx_profiler.cpp /Fe:ptx_profiler-windows-x64.exe
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup MSVC (Windows only)
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Run unit & fixture tests
+        shell: bash
+        run: ${{ matrix.test_cmd }}
+
+      - name: Compile release binary
+        shell: bash
+        run: ${{ matrix.build_cmd }}
+
+      - name: CLI integration checks on fixture PTX
+        shell: bash
+        run: |
+          ./${{ matrix.artifact_name }} --help
+          ./${{ matrix.artifact_name }} tests/fixtures/sample_kernels.ptx --detailed --sort flops
+          ./${{ matrix.artifact_name }} tests/fixtures/sample_kernels.ptx --csv > out.csv
+          ./${{ matrix.artifact_name }} tests/fixtures/sample_kernels.ptx --json > out.json
+          grep -q "gemm_mma_f16" out.csv
+
+      - name: Validate JSON schema (Linux)
+        if: runner.os == 'Linux'
+        run: python3 -m json.tool out.json > /dev/null
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: ${{ matrix.artifact_name }}
+
+  release:
+    needs: build-and-test
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all binaries
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256 checksums
+        working-directory: dist
+        run: sha256sum * > checksums.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: dist/*
