@@ -802,13 +802,12 @@ static void parse_ptx_file(const std::string& raw, PtxFileMeta& meta, std::vecto
 }
 
 // -------------------- Output Formatters --------------------
-
+#ifndef PTX_PROFILER_NO_MAIN
 static std::string trunc_pad(const std::string& s, size_t w) {
     if (s.size() <= w) return s + std::string(w - s.size(), ' ');
     return s.substr(0, w - 3) + "...";
 }
 
-#ifndef PTX_PROFILER_NO_MAIN
 static void print_table(const PtxFileMeta& meta, const std::vector<KernelStats>& list, bool detailed) {
     std::cout << "PTX Target: " << meta.target
               << " | ISA: " << meta.ptx_version
