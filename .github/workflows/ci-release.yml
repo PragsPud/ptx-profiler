@@ -29,8 +29,8 @@ jobs:
 
           - os: windows-latest
             artifact_name: ptx_profiler-windows-x64.exe
-            test_cmd: cl /nologo /O2 /W4 /EHsc /std:c++17 tests/unit_tests.cpp /Fe:run_tests.exe && ./run_tests.exe
-            build_cmd: cl /nologo /O2 /W4 /EHsc /std:c++17 /MT ptx_profiler.cpp /Fe:ptx_profiler-windows-x64.exe
+            test_cmd: cl -nologo -O2 -W4 -EHsc -std:c++17 tests/unit_tests.cpp -Fe:run_tests.exe && ./run_tests.exe
+            build_cmd: cl -nologo -O3 -W4 -EHsc -std:c++17 -MT ptx_profiler.cpp -Fe:ptx_profiler-windows-x64.exe
 
     runs-on: ${{ matrix.os }}
 
